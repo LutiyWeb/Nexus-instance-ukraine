@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { LayoutGrid, LayoutList, SearchX } from 'lucide-vue-next'
-import type { Filters, PricePreset } from '~/components/catalog/CatalogFilters.vue'
+import type { Filters } from '~/components/catalog/CatalogFilters.vue'
 import type { Chip } from '~/components/catalog/CatalogChips.vue'
 
 const props = defineProps<{ categorySlug?: string }>()
@@ -101,13 +101,7 @@ onMounted(() => {
   categoriesStore.fetchCategories()
 })
 
-// ─── Price presets ────────────────────────────────────────────────────────────
-const PRICE_PRESETS: PricePreset[] = [
-  { label: 'До 1 000 ₴', priceMin: 0, priceMax: 1000 },
-  { label: '1 000 – 5 000 ₴', priceMin: 1000, priceMax: 5000 },
-  { label: '5 000 – 15 000 ₴', priceMin: 5000, priceMax: 15000 },
-  { label: 'Від 15 000 ₴', priceMin: 15000, priceMax: 999999 },
-]
+const formatPrice = (n: number) => n.toLocaleString('uk-UA')
 
 // ─── Active chips ─────────────────────────────────────────────────────────────
 const activeChips = computed<Chip[]>(() => {
@@ -125,8 +119,12 @@ const activeChips = computed<Chip[]>(() => {
 
   const { priceMin, priceMax } = activeFilters.value
   if (priceMin > 0 || priceMax < 999999) {
-    const preset = PRICE_PRESETS.find((p) => p.priceMin === priceMin && p.priceMax === priceMax)
-    const label = preset?.label ?? `${priceMin} – ${priceMax} ₴`
+    const label =
+      priceMin > 0 && priceMax < 999999
+        ? `${formatPrice(priceMin)} – ${formatPrice(priceMax)} ₴`
+        : priceMin > 0
+          ? `від ${formatPrice(priceMin)} ₴`
+          : `до ${formatPrice(priceMax)} ₴`
     chips.push({ key: 'price', label: `Ціна: ${label}` })
   }
 
@@ -354,7 +352,7 @@ const breadcrumbs = computed(() => {
       <CatalogFilters
         :model-value="activeFilters"
         :is-open="isMobileFiltersOpen"
-        :price-presets="PRICE_PRESETS"
+        :price-range="productsStore.meta.priceRange"
         @update:model-value="onFiltersUpdate"
         @close="isMobileFiltersOpen = false"
       >

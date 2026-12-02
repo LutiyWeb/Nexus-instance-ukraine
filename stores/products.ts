@@ -9,7 +9,7 @@ export const useProductsStore = defineStore('products', () => {
   const product = ref<Product | null>(null)
   const loading = ref(false)
   const loadingOne = ref(false)
-  const meta = ref({ page: 1, limit: 20, total: 0, totalPages: 1 })
+  const meta = ref<ProductsResponse['meta']>({ page: 1, limit: 20, total: 0, totalPages: 1 })
 
   async function fetchProducts(
     params: {

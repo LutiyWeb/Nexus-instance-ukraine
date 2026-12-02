@@ -8,16 +8,15 @@ export interface Filters {
   priceMax: number
 }
 
-export interface PricePreset {
-  label: string
-  priceMin: number
-  priceMax: number
-}
+// "No price filter" sentinels — same values CatalogView uses for its URL ↔ state mapping.
+const PRICE_NO_MIN = 0
+const PRICE_NO_MAX = 999999
 
 const props = defineProps<{
   isOpen: boolean
   modelValue: Filters
-  pricePresets: PricePreset[]
+  /** From the products API meta — min/max over the current category/brand selection. */
+  priceRange?: { min: number | null; max: number | null } | null
 }>()
 
 const emit = defineEmits<{
@@ -48,24 +47,74 @@ function toggleCategory(slug: string) {
   emitChange()
 }
 
-// ─── Price Presets ────────────────────────────────────────────────────────────
-const activePreset = computed(
-  () =>
-    props.pricePresets.find(
-      (p) => p.priceMin === local.priceMin && p.priceMax === local.priceMax,
-    ) ?? null,
-)
+// ─── Price range ──────────────────────────────────────────────────────────────
+// One continuous range per category: the bounds come from the API's
+// `meta.priceRange`, which is computed over the category/brand filters but not
+// the price filter — so the slider's ends stay put while the user drags.
+const priceBounds = computed(() => {
+  const min = props.priceRange?.min
+  const max = props.priceRange?.max
+  if (min == null || max == null) return null
+  const lo = Math.floor(min)
+  const hi = Math.ceil(max)
+  return hi > lo ? { min: lo, max: hi } : null
+})
 
-function togglePreset(preset: PricePreset) {
-  if (activePreset.value === preset) {
-    local.priceMin = 0
-    local.priceMax = 999999
-  } else {
-    local.priceMin = preset.priceMin
-    local.priceMax = preset.priceMax
-  }
+const draftMin = ref(0)
+const draftMax = ref(0)
+
+function clampToBounds(value: number) {
+  const b = priceBounds.value
+  if (!b) return value
+  return Math.min(Math.max(value, b.min), b.max)
+}
+
+function resetDraft() {
+  const b = priceBounds.value
+  if (!b) return
+  draftMin.value = local.priceMin > PRICE_NO_MIN ? clampToBounds(local.priceMin) : b.min
+  draftMax.value = local.priceMax < PRICE_NO_MAX ? clampToBounds(local.priceMax) : b.max
+}
+
+watch([priceBounds, () => local.priceMin, () => local.priceMax], resetDraft, {
+  immediate: true,
+})
+
+function onMinInput(e: Event) {
+  draftMin.value = Math.min(Number((e.target as HTMLInputElement).value), draftMax.value)
+}
+
+function onMaxInput(e: Event) {
+  draftMax.value = Math.max(Number((e.target as HTMLInputElement).value), draftMin.value)
+}
+
+/** Writes the draft to the filters; a thumb at its bound means "no limit" on that side. */
+function commitPrice() {
+  const b = priceBounds.value
+  if (!b) return
+  let lo = clampToBounds(Math.round(draftMin.value || b.min))
+  let hi = clampToBounds(Math.round(draftMax.value || b.max))
+  if (lo > hi) [lo, hi] = [hi, lo]
+  draftMin.value = lo
+  draftMax.value = hi
+
+  const nextMin = lo <= b.min ? PRICE_NO_MIN : lo
+  const nextMax = hi >= b.max ? PRICE_NO_MAX : hi
+  if (nextMin === local.priceMin && nextMax === local.priceMax) return
+  local.priceMin = nextMin
+  local.priceMax = nextMax
   emitChange()
 }
+
+const trackFill = computed(() => {
+  const b = priceBounds.value
+  if (!b) return {}
+  const span = b.max - b.min
+  return {
+    '--from': `${((draftMin.value - b.min) / span) * 100}%`,
+    '--to': `${((draftMax.value - b.min) / span) * 100}%`,
+  }
+})
 
 // ─── Brands ───────────────────────────────────────────────────────────────────
 const brandSearch = ref('')
@@ -141,21 +190,62 @@ onBeforeUnmount(() => clearTimeout(brandTimer))
       </template>
     </div>
 
-    <!-- Price presets -->
-    <div class="catalog-filters__section">
-      <span class="catalog-filters__label">Ціна</span>
-      <label
-        v-for="preset in pricePresets"
-        :key="preset.label"
-        class="catalog-filters__check"
+    <!-- Price range -->
+    <div
+      v-if="priceBounds"
+      class="catalog-filters__section"
+    >
+      <span class="catalog-filters__label">Ціна, ₴</span>
+
+      <div class="catalog-filters__price-inputs">
+        <input
+          v-model.number="draftMin"
+          class="catalog-filters__price-input"
+          type="number"
+          inputmode="numeric"
+          :min="priceBounds.min"
+          :max="priceBounds.max"
+          aria-label="Ціна від"
+          @change="commitPrice"
+        />
+        <span class="catalog-filters__price-dash">–</span>
+        <input
+          v-model.number="draftMax"
+          class="catalog-filters__price-input"
+          type="number"
+          inputmode="numeric"
+          :min="priceBounds.min"
+          :max="priceBounds.max"
+          aria-label="Ціна до"
+          @change="commitPrice"
+        />
+      </div>
+
+      <div
+        class="catalog-filters__range"
+        :style="trackFill"
       >
         <input
-          type="checkbox"
-          :checked="activePreset === preset"
-          @change="togglePreset(preset)"
+          class="catalog-filters__range-thumb"
+          type="range"
+          :min="priceBounds.min"
+          :max="priceBounds.max"
+          :value="draftMin"
+          aria-label="Мінімальна ціна"
+          @input="onMinInput"
+          @change="commitPrice"
         />
-        {{ preset.label }}
-      </label>
+        <input
+          class="catalog-filters__range-thumb"
+          type="range"
+          :min="priceBounds.min"
+          :max="priceBounds.max"
+          :value="draftMax"
+          aria-label="Максимальна ціна"
+          @input="onMaxInput"
+          @change="commitPrice"
+        />
+      </div>
     </div>
 
     <!-- Brands -->
@@ -336,6 +426,110 @@ onBeforeUnmount(() => clearTimeout(brandTimer))
           transform: rotate(45deg);
         }
       }
+    }
+  }
+
+  &__price-inputs {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__price-input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid $color-gray-200;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    color: $color-gray-900;
+    outline: none;
+    transition: border-color $transition-fast;
+    appearance: textfield;
+
+    &::-webkit-outer-spin-button,
+    &::-webkit-inner-spin-button {
+      appearance: none;
+      margin: 0;
+    }
+
+    &:focus {
+      border-color: $color-primary;
+    }
+  }
+
+  &__price-dash {
+    color: $color-gray-400;
+    flex-shrink: 0;
+  }
+
+  // Two native range inputs stacked on one track: the inputs themselves ignore
+  // pointer events so only their thumbs are grabbable, which lets both thumbs
+  // share the full width.
+  &__range {
+    --thumb-size: 18px;
+
+    position: relative;
+    height: var(--thumb-size);
+    margin: 4px calc(var(--thumb-size) / 2) 0;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: calc(50% - 2px) 0 auto;
+      height: 4px;
+      border-radius: $radius-full;
+      background: linear-gradient(
+        to right,
+        $color-gray-200 var(--from, 0%),
+        $color-primary var(--from, 0%),
+        $color-primary var(--to, 100%),
+        $color-gray-200 var(--to, 100%)
+      );
+    }
+  }
+
+  &__range-thumb {
+    position: absolute;
+    inset: 0 calc(var(--thumb-size) / -2);
+    width: calc(100% + var(--thumb-size));
+    height: 100%;
+    margin: 0;
+    background: none;
+    appearance: none;
+    pointer-events: none;
+
+    &::-webkit-slider-thumb {
+      width: var(--thumb-size);
+      height: var(--thumb-size);
+      border: 2px solid $color-primary;
+      border-radius: $radius-full;
+      background: $color-white;
+      box-shadow: $shadow-sm;
+      cursor: pointer;
+      pointer-events: auto;
+      appearance: none;
+    }
+
+    &::-moz-range-thumb {
+      width: var(--thumb-size);
+      height: var(--thumb-size);
+      border: 2px solid $color-primary;
+      border-radius: $radius-full;
+      background: $color-white;
+      box-shadow: $shadow-sm;
+      cursor: pointer;
+      pointer-events: auto;
+      box-sizing: border-box;
+    }
+
+    &::-moz-range-track {
+      background: none;
+    }
+
+    &:focus-visible::-webkit-slider-thumb {
+      outline: 2px solid $color-primary-light;
+      outline-offset: 2px;
     }
   }
 

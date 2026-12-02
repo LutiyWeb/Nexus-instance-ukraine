@@ -26,7 +26,14 @@ export interface Product {
 
 export interface ProductsResponse {
   data: Product[]
-  meta: { page: number; limit: number; total: number; totalPages: number }
+  meta: {
+    page: number
+    limit: number
+    total: number
+    totalPages: number
+    /** Min/max price over the current category/brand filters (ignores the price filter itself). */
+    priceRange?: { min: number | null; max: number | null }
+  }
 }
 
 export interface Category {
